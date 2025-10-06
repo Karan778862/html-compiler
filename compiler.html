@@ -1,0 +1,176 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Simple Online HTML/CSS/JS Compiler</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui;height:100vh;display:grid;grid-template-rows:46px auto 40px 1fr}
+    .bar{display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid #eee}
+    .devicebar{border-top:1px solid #f2f2f2;background:#fafafa}
+    .editors{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:8px}
+    .pane{display:flex;flex-direction:column;border:1px solid #eee;border-radius:10px;overflow:hidden}
+    .pane h4{margin:0;padding:8px 10px;background:#f7f7f7;border-bottom:1px solid #eee;font-size:12px}
+    .editor{height:calc(100% - 34px);min-height:200px}
+    .stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:auto;
+           background:repeating-conic-gradient(#f6f6f6 0 25%,transparent 0 50%) 50%/18px 18px}
+    .shell{position:relative;border:1px solid #ddd;border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.10);transform-origin:top left}
+    .label{position:absolute;top:-22px;left:0;font-size:12px;color:#666}
+    iframe.preview{display:block;border:0;background:#fff;width:100%;height:100%;border-radius:12px}
+    .console{position:absolute;right:8px;bottom:8px;background:#111;color:#0f0;padding:8px;max-height:46%;width:38%;
+             overflow:auto;font-size:12px;border-radius:8px;opacity:.95}
+    .spacer{flex:1}
+    select,input[type=range]{font:inherit;padding:4px 6px}
+  </style>
+  <!-- Monaco + Emmet -->
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/loader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/emmet-monaco-es@5.4.2/dist/emmet-monaco-es.min.js"></script>
+</head>
+<body>
+  <!-- Top bar -->
+  <div class="bar">
+    <button id="runBtn">Run ▶</button>
+    <button id="formatBtn">Format</button>
+    <button id="clearBtn">Clear Console</button>
+    <label style="margin-left:12px;"><input id="autorun" type="checkbox" checked> Auto-run</label>
+    <span class="spacer"></span><small>Monaco + Emmet + Device Preview</small>
+  </div>
+
+  <!-- Editors -->
+  <div class="editors">
+    <div class="pane"><h4>HTML</h4><div id="htmlEditor" class="editor"></div></div>
+    <div class="pane"><h4>CSS</h4><div id="cssEditor" class="editor"></div></div>
+    <div class="pane"><h4>JS</h4><div id="jsEditor" class="editor"></div></div>
+  </div>
+
+  <!-- Device bar -->
+  <div class="bar devicebar">
+    <label>Device:
+      <select id="device">
+        <option value="desktop">Desktop (Full)</option>
+        <option value="tablet">Tablet 768×1024</option>
+        <option value="mobile">Mobile 375×812</option>
+      </select>
+    </label>
+    <button id="rotateBtn">Rotate ↻</button>
+    <label>Zoom: <input type="range" id="zoom" min="25" max="200" value="100"> <span id="zv">100%</span></label>
+    <label><input type="checkbox" id="fit" checked> Fit to area</label>
+    <button id="openBtn">Open Preview ↗</button>
+    <span class="spacer"></span><small>Rotate + Fit = quick responsive check</small>
+  </div>
+
+  <!-- Preview stage -->
+  <div style="position:relative;height:100%;">
+    <div id="stage" class="stage">
+      <div id="shell" class="shell">
+        <span id="label" class="label"></span>
+        <iframe id="frame" class="preview" sandbox="allow-scripts allow-same-origin"></iframe>
+      </div>
+    </div>
+    <pre id="log" class="console"></pre>
+  </div>
+
+<script>
+/* ---------- Monaco boot (no backticks used) ---------- */
+var htmlModel, cssModel, jsModel, htmlEd, cssEd, jsEd;
+var initHTML = '<div class="card"><h1>Hello 👋</h1><p>Try <b>ul>li*3</b> + TAB (Emmet)</p><button class="btn">Click</button></div>';
+var initCSS  = 'body{font:16px system-ui;padding:24px;margin:0}.card{border:1px solid #ddd;padding:16px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.06)}.btn{padding:8px 12px;border:1px solid #ccc;border-radius:8px;cursor:pointer}';
+var initJS   = 'console.log("JS Ready");document.querySelector(".btn")&&document.querySelector(".btn").addEventListener("click",function(){console.log("clicked");alert("Clicked!")});';
+
+window.require.config({ paths: { 'vs': 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' } });
+window.MonacoEnvironment = {
+  getWorkerUrl: function(){
+    var s = ''
+    + 'self.MonacoEnvironment={baseUrl:"https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/"};'
+    + 'importScripts("https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/base/worker/workerMain.js");';
+    return URL.createObjectURL(new Blob([s], {type:'text/javascript'}));
+  }
+};
+
+require(['vs/editor/editor.main'], function () {
+  var m = monaco;
+  try { emmetMonaco.emmetHTML(m); emmetMonaco.emmetCSS(m); } catch(e){}
+  htmlModel = m.editor.createModel(initHTML, 'html'); 
+  cssModel  = m.editor.createModel(initCSS,  'css');
+  jsModel   = m.editor.createModel(initJS,   'javascript');
+  var opts = { minimap:{enabled:false}, wordWrap:'on', automaticLayout:true, quickSuggestions:{other:true, strings:true} };
+  htmlEd = m.editor.create(document.getElementById('htmlEditor'), { model: htmlModel, ...opts });
+  cssEd  = m.editor.create(document.getElementById('cssEditor'),  { model: cssModel,  ...opts });
+  jsEd   = m.editor.create(document.getElementById('jsEditor'),   { model: jsModel,   ...opts });
+
+  // autorun on change
+  [htmlEd, cssEd, jsEd].forEach(function(ed){
+    ed.onDidChangeModelContent(function(){ if (document.getElementById('autorun').checked) run(); });
+  });
+
+  run(); applyDevice();
+});
+
+/* ---------- Build preview safely (NO template literals) ---------- */
+var frame = document.getElementById('frame'), log = document.getElementById('log');
+
+function buildDoc(h, c, j){
+  // sanitize: prevent premature script close
+  var safeJS = (j||'').replace(/<\/script>/gi,'<\\/script>').replace(/<script/gi,'<scri'+'pt');
+  var head = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+           + '<style>'+(c||'')+'</style></head><body>'+(h||'');
+  var bridge = ''
+    + '<script>(function(){'
+    + 'function send(t,a){try{parent.postMessage({__console:t,args:[].slice.call(a).map(String)},"*")}catch(e){}}'
+    + 'var L=console.log.bind(console),E=console.error.bind(console),W=console.warn.bind(console);'
+    + 'console.log=function(){send("log",arguments);L.apply(console,arguments)};'
+    + 'console.error=function(){send("error",arguments);E.apply(console,arguments)};'
+    + 'console.warn=function(){send("warn",arguments);W.apply(console,arguments)};'
+    + 'window.addEventListener("error",function(e){send("error",[e.message])});'
+    + '})();<\/script>';
+  var user = '<script>'+ safeJS +'<\/script>';
+  var tail = '</body></html>';
+  return head + bridge + user + tail;
+}
+
+function run(){
+  frame.srcdoc = buildDoc(htmlModel.getValue(), cssModel.getValue(), jsModel.getValue());
+}
+window.addEventListener('message', function(e){
+  var d=e.data||{}; if(!d.__console) return;
+  var tag=d.__console==='warn'?'[warn] ':d.__console==='error'?'[error] ':'';
+  (d.args||[]).forEach(function(a){ log.textContent += tag + a + '\n'; });
+  log.scrollTop = log.scrollHeight;
+});
+document.getElementById('runBtn').onclick = run;
+document.getElementById('clearBtn').onclick = function(){ log.textContent=''; };
+document.getElementById('formatBtn').onclick = function(){ [htmlEd,cssEd,jsEd].forEach(function(ed){ ed.getAction('editor.action.formatDocument').run(); }); };
+
+/* ---------- Device controls ---------- */
+var stage=document.getElementById('stage'), shell=document.getElementById('shell'),
+    label=document.getElementById('label'), sel=document.getElementById('device'),
+    rot=document.getElementById('rotateBtn'), zoom=document.getElementById('zoom'),
+    zv=document.getElementById('zv'), fit=document.getElementById('fit'), openBtn=document.getElementById('openBtn');
+
+var orient='portrait';
+var PRESET={desktop:{w:-1,h:-1,label:'Desktop'}, tablet:{w:768,h:1024,label:'Tablet'}, mobile:{w:375,h:812,label:'Mobile'}};
+
+function sizeFor(){
+  var k=sel.value, p=PRESET[k], w=p.w, h=p.h;
+  if(k==='desktop'){ var r=stage.getBoundingClientRect(); w=Math.max(320,r.width-24); h=Math.max(320,r.height-24); }
+  else if(orient==='landscape'){ var t=w; w=h; h=t; }
+  return {w:w,h:h,label:p.label+(orient==='landscape'?' (landscape)':'')};
+}
+function applyDevice(){
+  var s=sizeFor(), z=+zoom.value/100;
+  shell.style.width=s.w+'px'; shell.style.height=s.h+'px';
+  var scale=z; if(fit.checked){ var aw=stage.clientWidth-32, ah=stage.clientHeight-32; scale=Math.min(aw/s.w, ah/s.h); if(!isFinite(scale)||scale<=0) scale=1; }
+  shell.style.transform='scale('+scale+')';
+  label.textContent=s.label+' • '+Math.round(s.w)+'×'+Math.round(s.h)+' @'+Math.round(scale*100)+'%';
+  zv.textContent=Math.round(scale*100)+'%';
+}
+sel.onchange=applyDevice;
+rot.onclick=function(){ orient=(orient==='portrait'?'landscape':'portrait'); applyDevice(); };
+zoom.oninput=function(){ if(!fit.checked) applyDevice(); zv.textContent=zoom.value+'%'; };
+fit.onchange=applyDevice; window.onresize=applyDevice;
+
+openBtn.onclick=function(){ var w=window.open(); w.document.write(frame.srcdoc||'<!doctype html><title>Preview</title><h1>No content</h1>'); w.document.close(); };
+</script>
+</body>
+</html>
